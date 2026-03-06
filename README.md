@@ -8,7 +8,7 @@
 4. [Conceptos de Arquitectura de Software](#conceptos-de-arquitectura-de-software)
 5. [Librerías Python y su Función](#librerías-python-y-su-función)
 6. [Estructura del Proyecto](#estructura-del-proyecto)
-7. [Instalación y Ejecución](#instalación-y-ejecución)
+7. [Guía Rápida — Puesta en Marcha](#guía-rápida--puesta-en-marcha-paso-a-paso)
 8. [Endpoints de la API](#endpoints-de-la-api)
 9. [Validaciones Implementadas](#validaciones-implementadas)
 10. [Patrones de Diseño Utilizados](#patrones-de-diseño-utilizados)
@@ -289,45 +289,89 @@ ConsultorioApp/
 
 ---
 
-## 🚀 Instalación y Ejecución
+## 🚀 Guía Rápida — Puesta en Marcha (paso a paso)
 
-### **Paso 1: Crear entorno virtual**
+> **Cada vez que abras el proyecto**, sigue estos pasos en orden desde la terminal (PowerShell/CMD) en la raíz del proyecto.
+
+### **Paso 0: Encender MySQL (XAMPP)**
+Abre **XAMPP Control Panel** y haz clic en **Start** en el módulo **MySQL**.  
+Verifica que aparezca el puerto **3306** en verde.
+
+### **Paso 1: Crear entorno virtual** *(solo la primera vez)*
 
 ```bash
-# Linux/Mac
-python3 -m venv venv
-source venv/bin/activate
-
 # Windows
 python -m venv venv
-venv\Scripts\activate
+
+# Linux/Mac
+python3 -m venv venv
 ```
 
-### **Paso 2: Instalar dependencias**
+> ⚠️ La carpeta `venv/` es el **entorno virtual** de Python (paquetes aislados).  
+> El archivo `.env` es **totalmente distinto**: contiene las credenciales de conexión a la BD.  
+> **No confundirlos:** `venv/` = entorno Python | `.env` = configuración de BD.
+
+### **Paso 2: Activar el entorno virtual** *(cada vez que abras la terminal)*
+
+```bash
+# Windows (PowerShell)
+venv\Scripts\activate
+
+# Windows (CMD)
+venv\Scripts\activate.bat
+
+# Linux/Mac
+source venv/bin/activate
+```
+
+> Sabrás que está activo cuando veas `(venv)` al inicio de la línea en tu terminal.
+
+### **Paso 3: Instalar/actualizar dependencias** *(primera vez o si cambia requirements.txt)*
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### **Paso 3: Configurar .env**
+### **Paso 4: Configurar `.env`** *(solo la primera vez)*
 
-Crear un archivo `.env` en la raíz del proyecto:
+Crear un archivo `.env` en la raíz del proyecto con las credenciales de tu BD:
 
 ```env
 DB_HOST=localhost
-DB_USER=consultorio_user
-DB_PASSWORD=consultorio123
+DB_USER=root
+DB_PASSWORD=
 DB_NAME=ConsultorioApp
 DB_PORT=3306
 ```
 
-### **Paso 4: Crear base de datos**
+> En XAMPP el usuario por defecto es `root` sin contraseña.
+
+### **Paso 5: Crear la base de datos** *(solo la primera vez)*
+
+Desde la terminal (con XAMPP MySQL encendido):
 
 ```bash
-mysql -u root -p < docs/init_db.sql
+# Windows (PowerShell) — opción recomendada
+Get-Content docs/init_db.sql | & "C:\xampp\mysql\bin\mysql.exe" -u root
+
+# Windows (CMD)
+"C:\xampp\mysql\bin\mysql.exe" -u root < docs/init_db.sql
+
+# Linux/Mac
+mysql -u root < docs/init_db.sql
 ```
 
-### **Paso 5: Ejecutar la aplicación**
+> Esto crea la BD `ConsultorioApp`, la tabla `consultorio`, los 10 registros de ejemplo y el usuario de BD.
+
+### **Paso 6: Verificar conexión**
+
+```bash
+python tests/test_get_connection.py
+```
+
+> Debes ver: `✅ Conexión OK → (1,)`
+
+### **Paso 7: Ejecutar la API**
 
 ```bash
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
@@ -335,9 +379,69 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ### **Acceder a la API:**
 
-- **Swagger UI:** http://localhost:8000/docs
-- **ReDoc:** http://localhost:8000/redoc
-- **API:** http://localhost:8000/consultas
+| URL | Descripción |
+|-----|-------------|
+| http://localhost:8000/docs | 📗 **Swagger UI** — Interfaz interactiva para probar todos los endpoints |
+| http://localhost:8000/redoc | 📘 **ReDoc** — Documentación de la API en formato legible |
+| http://localhost:8000/consultas | 📋 Lista todas las consultas (JSON) |
+| http://localhost:8000/ping | 🏓 Health check (`{"message": "pong"}`) |
+
+> **Sí, tienes Swagger.** FastAPI lo genera automáticamente en `/docs`. Puedes crear, leer, actualizar y eliminar consultas directamente desde el navegador.
+
+---
+
+### 🔍 Ver la base de datos directamente
+
+Para ver los datos en tu BD puedes usar cualquiera de estas opciones:
+
+| Herramienta | Cómo acceder |
+|-------------|-------------|
+| **phpMyAdmin** (incluido en XAMPP) | Abre http://localhost/phpmyadmin → BD `ConsultorioApp` → tabla `consultorio` |
+| **Terminal MySQL** | `& "C:\xampp\mysql\bin\mysql.exe" -u root -D ConsultorioApp -e "SELECT * FROM consultorio;"` |
+| **Test de la app** | `python tests/test_fetch_all_consultas.py` |
+
+---
+
+### 🧪 Cómo ejecutar los tests
+
+Los tests están en `tests/` y son scripts independientes que prueban cada función de `database.py` directamente contra la BD:
+
+```bash
+# Activar venv primero (si no está activo)
+venv\Scripts\activate
+
+# Test de conexión
+python tests/test_get_connection.py
+
+# Test de lectura (todas las consultas)
+python tests/test_fetch_all_consultas.py
+
+# Test de lectura por ID (pasar ID como argumento)
+python tests/test_fetch_consulta_by_id.py 1
+
+# Test de inserción (crea un registro nuevo)
+python tests/test_insert_consulta.py
+
+# Test de actualización (modifica el registro con ID 1)
+python tests/test_update_consulta.py
+
+# Test de eliminación (pasar ID como argumento)
+python tests/test_delete_consulta.py 11
+```
+
+> ⚠️ Los tests de inserción/actualización/eliminación **modifican datos reales** en la BD. Si necesitas restaurar los datos de ejemplo, ejecuta de nuevo el script SQL del Paso 5.
+
+---
+
+### ⚡ Resumen — Comandos rápidos del día a día
+
+```bash
+# 1. Encender XAMPP MySQL (desde la GUI)
+# 2. Abrir terminal en la raíz del proyecto y ejecutar:
+venv\Scripts\activate                                          # Activar entorno
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000      # Iniciar API
+# 3. Abrir http://localhost:8000/docs en el navegador (Swagger)
+```
 
 ---
 

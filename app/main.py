@@ -17,7 +17,27 @@ from app.database import (
 app = FastAPI(
     title="ConsultorioApp API by Ivan Garzon",
     version="1.0.0",
-    description="API REST desacoplada para gestión de consultas médicas"
+    description="""
+## API REST para Gestión de Consultas Médicas
+
+### Validaciones implementadas por campo:
+| Campo | Validación | Error HTTP |
+|-------|-----------|------------|
+| `paciente_nombre` | Solo letras, espacios y tildes (2-100 chars) | 422 |
+| `paciente_dni` | UNIQUE en BD — duplicado genera error | **409** |
+| `medico_nombre` | Regex: debe iniciar con "Dr." o "Dra." | 422 |
+| `fecha_consulta` | Rango lógico: máximo ±1 año desde hoy | 422 |
+| `motivo_consulta` | Longitud mínima: 10 caracteres | 422 |
+| `diagnostico` | Campo opcional (puede ser null) | — |
+| `estado` | ENUM: pendiente, en_curso, completada, cancelada | 422 |
+| `costo` | Numérico: ≥ 0 y ≤ 99,999,999.99 | 422 |
+| `id` | PK auto-generado | — |
+| `creado_en` | TIMESTAMP automático | — |
+""",
+    openapi_tags=[
+        {"name": "Consultas", "description": "Operaciones CRUD sobre consultas médicas"},
+        {"name": "Utilidades", "description": "Endpoints auxiliares"}
+    ]
 )
 
 
@@ -28,14 +48,58 @@ app = FastAPI(
 class ConsultaBase(BaseModel):
     """Modelo base con validaciones estrictas para entrada de datos."""
 
-    paciente_nombre: Annotated[str, Field(min_length=2, max_length=100)]
-    paciente_dni: Annotated[str, Field(min_length=5, max_length=20)]
-    medico_nombre: Annotated[str, Field(min_length=4, max_length=100)]
-    fecha_consulta: datetime
-    motivo_consulta: Annotated[str, Field(min_length=10, max_length=255)]
-    diagnostico: Optional[Annotated[str, Field(max_length=1000)]] = None
-    estado: Literal['pendiente', 'en_curso', 'completada', 'cancelada'] = 'pendiente'
-    costo: float = Field(ge=0, le=99999999.99)
+    paciente_nombre: Annotated[str, Field(
+        min_length=2,
+        max_length=100,
+        description="Nombre completo del paciente. Solo letras, espacios y tildes (sin números ni símbolos).",
+        examples=["Juan Pérez García", "María López Fernández"],
+        json_schema_extra={"pattern": "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s]+$"}
+    )]
+
+    paciente_dni: Annotated[str, Field(
+        min_length=5,
+        max_length=20,
+        description="DNI único del paciente. Se normaliza a mayúsculas. Si ya existe en la BD → error 409 Conflict.",
+        examples=["12345678A", "99887766X"]
+    )]
+
+    medico_nombre: Annotated[str, Field(
+        min_length=4,
+        max_length=100,
+        pattern=r'^(Dr\.|Dra\.)\s[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]{2,}$',
+        description="Nombre del médico. DEBE iniciar con 'Dr.' o 'Dra.' seguido del nombre completo.",
+        examples=["Dr. Carlos Mendoza", "Dra. Ana Martínez"]
+    )]
+
+    fecha_consulta: Annotated[datetime, Field(
+        description="Fecha y hora de la consulta. Rango permitido: máximo ±1 año desde hoy. Formato ISO 8601.",
+        examples=["2026-03-15T10:00:00"]
+    )]
+
+    motivo_consulta: Annotated[str, Field(
+        min_length=10,
+        max_length=255,
+        description="Motivo de la consulta. Mínimo 10 caracteres (se valida después de eliminar espacios).",
+        examples=["Dolor de cabeza persistente desde hace una semana"]
+    )]
+
+    diagnostico: Optional[Annotated[str, Field(
+        max_length=1000,
+        description="Diagnóstico médico. Campo opcional — puede ser null si aún no se ha diagnosticado.",
+        examples=["Migraña tensional", None]
+    )]] = None
+
+    estado: Literal['pendiente', 'en_curso', 'completada', 'cancelada'] = Field(
+        default='pendiente',
+        description="Estado actual de la consulta. Solo valores permitidos: pendiente | en_curso | completada | cancelada."
+    )
+
+    costo: float = Field(
+        ge=0,
+        le=99999999.99,
+        description="Costo de la consulta en moneda local. Debe ser ≥ 0 y ≤ 99,999,999.99.",
+        examples=[45.00, 60.00, 0]
+    )
 
     # ── Validación de texto (paciente_nombre) ──
     @field_validator('paciente_nombre')
@@ -132,16 +196,16 @@ class ConsultaUpdate(ConsultaBase):
 
 class Consulta(BaseModel):
     """Modelo de respuesta completo (sin validaciones estrictas de entrada)."""
-    id: int
-    paciente_nombre: str
-    paciente_dni: str
-    medico_nombre: str
-    fecha_consulta: datetime
-    motivo_consulta: str
-    diagnostico: Optional[str] = None
-    estado: str
-    costo: float
-    creado_en: datetime
+    id: int = Field(description="ID único de la consulta (PK, auto-generado)")
+    paciente_nombre: str = Field(description="Nombre completo del paciente")
+    paciente_dni: str = Field(description="DNI único del paciente (UNIQUE en BD)")
+    medico_nombre: str = Field(description="Nombre del médico (formato Dr./Dra.)")
+    fecha_consulta: datetime = Field(description="Fecha y hora de la consulta")
+    motivo_consulta: str = Field(description="Motivo de la consulta (mín. 10 caracteres)")
+    diagnostico: Optional[str] = Field(default=None, description="Diagnóstico médico (opcional, puede ser null)")
+    estado: str = Field(description="Estado: pendiente | en_curso | completada | cancelada")
+    costo: float = Field(description="Costo de la consulta (≥ 0)")
+    creado_en: datetime = Field(description="Fecha de creación del registro (auto-generado)")
 
 
 # ========================
@@ -171,31 +235,41 @@ def map_rows_to_consultas(rows: List[dict]) -> List[ConsultaDB]:
 # Endpoints
 # ========================
 
-@app.get("/ping")
+@app.get("/ping", summary="Health Check", tags=["Utilidades"])
 def ping():
-    """Endpoint de prueba."""
+    """Verifica que la API está funcionando. Retorna `{"message": "pong"}`."""
     return {"message": "pong"}
 
 
-@app.get("/consultas", response_model=List[Consulta])
+@app.get("/consultas", response_model=List[Consulta],
+         summary="Listar todas las consultas",
+         tags=["Consultas"],
+         responses={200: {"description": "Lista de consultas retornada exitosamente"}})
 def listar_consultas():
     """
-    Devuelve la lista de todas las consultas desde la base de datos.
+    Devuelve la lista completa de consultas médicas.
 
-    - Obtiene datos raw de MySQL
-    - Mapea a ConsultaDB (convierte tipos incompatibles)
-    - Retorna lista de Consultas
+    - **200 OK**: Lista de consultas (puede estar vacía `[]`)
+    - No requiere parámetros
     """
     rows = fetch_all_consultas()
     consultas_db = map_rows_to_consultas(rows)
     return consultas_db
 
 
-@app.get("/consultas/{consulta_id}", response_model=Consulta)
+@app.get("/consultas/{consulta_id}", response_model=Consulta,
+         summary="Obtener consulta por ID",
+         tags=["Consultas"],
+         responses={
+             200: {"description": "Consulta encontrada"},
+             404: {"description": "Consulta no encontrada", "content": {"application/json": {"example": {"detail": "Consulta con ID 999 no encontrada"}}}}
+         })
 def obtener_consulta(consulta_id: int):
     """
     Devuelve una consulta específica por su ID.
-    Retorna 404 si no existe.
+
+    - **200 OK**: Consulta encontrada
+    - **404 Not Found**: No existe consulta con ese ID
     """
     row = fetch_consulta_by_id(consulta_id)
 
@@ -209,15 +283,32 @@ def obtener_consulta(consulta_id: int):
     return consultas_db[0]
 
 
-@app.post("/consultas", response_model=Consulta, status_code=201)
+@app.post("/consultas", response_model=Consulta, status_code=201,
+          summary="Crear nueva consulta",
+          tags=["Consultas"],
+          responses={
+              201: {"description": "Consulta creada exitosamente"},
+              409: {"description": "DNI duplicado (UNIQUE constraint)", "content": {"application/json": {"example": {"detail": "Ya existe una consulta con el DNI '12345678A' (Conflict)"}}}},
+              422: {"description": "Error de validación en los datos de entrada (Pydantic)"}
+          })
 def crear_consulta(consulta: ConsultaCreate):
     """
-    Crea una nueva consulta en la base de datos.
+    Crea una nueva consulta médica.
 
-    - Valida datos con Pydantic (ConsultaCreate)
-    - Inserta en MySQL
-    - Fuerza 409 Conflict si el paciente_dni ya existe (UNIQUE)
-    - Retorna la consulta creada con ID asignado
+    **Validaciones aplicadas:**
+    - `paciente_nombre`: Solo letras, espacios y tildes (2-100 chars)
+    - `paciente_dni`: Único en BD — si ya existe → **409 Conflict**
+    - `medico_nombre`: Debe iniciar con "Dr." o "Dra." + nombre
+    - `fecha_consulta`: Rango ±1 año desde hoy
+    - `motivo_consulta`: Mínimo 10 caracteres
+    - `estado`: Solo pendiente | en_curso | completada | cancelada
+    - `costo`: ≥ 0 y ≤ 99,999,999.99
+    - `diagnostico`: Opcional (puede ser null)
+
+    **Respuestas:**
+    - **201 Created**: Consulta creada con ID asignado
+    - **409 Conflict**: El paciente_dni ya existe en la BD
+    - **422 Unprocessable Entity**: Datos no pasan las validaciones
     """
     try:
         nuevo_id = insert_consulta(
@@ -254,16 +345,24 @@ def crear_consulta(consulta: ConsultaCreate):
     return consultas_db[0]
 
 
-@app.put("/consultas/{consulta_id}", response_model=Consulta)
+@app.put("/consultas/{consulta_id}", response_model=Consulta,
+         summary="Actualizar consulta existente",
+         tags=["Consultas"],
+         responses={
+             200: {"description": "Consulta actualizada exitosamente"},
+             404: {"description": "Consulta no encontrada"},
+             409: {"description": "DNI duplicado con otro registro"},
+             422: {"description": "Error de validación en los datos de entrada"}
+         })
 def actualizar_consulta(consulta_id: int, consulta: ConsultaUpdate):
     """
-    Actualiza una consulta existente en la base de datos.
+    Actualiza todos los campos de una consulta existente.
 
-    - Valida que la consulta existe (404 si no)
-    - Valida datos con Pydantic (ConsultaUpdate)
-    - Fuerza 409 Conflict si el paciente_dni duplica otro registro
-    - Actualiza en MySQL
-    - Retorna la consulta actualizada
+    Aplica las mismas validaciones que POST. Retorna:
+    - **200 OK**: Consulta actualizada
+    - **404 Not Found**: No existe consulta con ese ID
+    - **409 Conflict**: El nuevo paciente_dni ya pertenece a otro registro
+    - **422 Unprocessable Entity**: Datos no pasan las validaciones
     """
     row_existente = fetch_consulta_by_id(consulta_id)
 
@@ -309,14 +408,19 @@ def actualizar_consulta(consulta_id: int, consulta: ConsultaUpdate):
     return consultas_db[0]
 
 
-@app.delete("/consultas/{consulta_id}", status_code=200)
+@app.delete("/consultas/{consulta_id}", status_code=200,
+            summary="Eliminar consulta por ID",
+            tags=["Consultas"],
+            responses={
+                200: {"description": "Consulta eliminada exitosamente", "content": {"application/json": {"example": {"mensaje": "Consulta eliminada exitosamente", "id": 1}}}},
+                404: {"description": "Consulta no encontrada"}
+            })
 def eliminar_consulta(consulta_id: int):
     """
-    Elimina una consulta existente de la base de datos.
+    Elimina una consulta de la base de datos.
 
-    - Valida que la consulta existe (404 si no)
-    - Elimina de MySQL
-    - Retorna mensaje de éxito
+    - **200 OK**: Consulta eliminada
+    - **404 Not Found**: No existe consulta con ese ID
     """
     row_existente = fetch_consulta_by_id(consulta_id)
 
